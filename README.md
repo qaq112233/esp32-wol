@@ -1,6 +1,6 @@
 # ESP32 远程唤醒
 
-从浏览器选择办公室的电脑，由局域网里的 ESP32 发送 Wake-on-LAN Magic Packet。ESP32 主动连接公网中继，办公室路由器无需开放入站端口。默认板型是 **4 MB ESP32-C3**，同时支持 ESP32-S3。
+从浏览器选择办公室的电脑，由局域网里的 ESP32 发送 Wake-on-LAN Magic Packet。ESP32 主动连接公网中继，办公室路由器无需开放入站端口。默认板型是 **4 MB ESP32-C3**，同时支持 ESP32-S3 和 ESP32-C6。
 
 ```mermaid
 flowchart LR
@@ -45,33 +45,49 @@ curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/healthz
 
 ## 2. 编译、烧录和配置 ESP32
 
-开发机建议使用 Python 3.12 和 PlatformIO。默认 C3 环境为 `esp32-c3-devkitm-1`，适用于匹配该 Flash 配置的 4 MB C3 板。S3 配置面向 8 MB 的 ESP32-S3-DevKitC-1-N8。上电前请确认实际芯片与 Flash 容量。
+开发机建议使用 Python 3.12 和 PlatformIO 6.2。烧录前确认手中板卡的芯片与 Flash 容量。
+
+| 构建环境 | 板型 | Flash | esptool 芯片参数 |
+| --- | --- | --- | --- |
+| `esp32-c3`（默认） | ESP32-C3-DevKitM-1 | 4 MB | `esp32c3` |
+| `esp32-s3` | ESP32-S3-DevKitC-1-N8 | 8 MB | `esp32s3` |
+| `esp32-c6` | ESP32-C6-DevKitM-1 | 4 MB | `esp32c6` |
+
+C6 使用支持该芯片的 Arduino 3.3 工具链，并从 Espressif 组件仓库获取 WebSocket 客户端 1.5.0。PlatformIO 会按环境下载对应依赖。C6 使用 `min_spiffs` 分区布局，为应用留出更多空间。 [Espressif WebSocket 客户端](https://components.espressif.com/components/espressif/esp_websocket_client/versions/1.5.0)
 
 ```sh
-python -m pip install platformio==6.1.19
+python -m pip install platformio==6.2.0
 pio device list
-pio run
-pio run -t upload --upload-port /dev/ttyACM0
+pio run -e esp32-c6
+pio run -e esp32-c6 -t upload --upload-port /dev/ttyACM0
 ```
 
-用 S3 时，把上述两个 `pio run` 命令都加上 `-e esp32-s3`。将端口换成实际设备，常见值为 `/dev/ttyACM0`、`/dev/ttyUSB0` 或 Windows 的 `COM5`。Native USB CDC 和板载 USB 转 UART 均可用于配置。首次无法自动进入下载模式时，按住 BOOT，按下并松开 RESET/EN，再松开 BOOT 后重试烧录。
+把环境名和端口换成实际设备。Native USB CDC 和板载 USB 转 UART 均可用于配置，串口可能显示为 `/dev/ttyACM0`、`/dev/ttyUSB0` 或 Windows 的 `COM5`。首次无法自动进入下载模式时，按住 BOOT，按下并松开 RESET/EN，再松开 BOOT 后重试烧录。
 
-也可以使用 GitHub Release 的对应板型整包固件。核对随附的 `SHA256SUMS` 文件后，用下列命令从地址 `0x0` 写入。
+也可以下载 GitHub Actions 产物或 GitHub Release 的对应板型整包。核对随附的 `SHA256SUMS` 文件后，将 `*-full.bin` 从地址 `0x0` 写入。下列命令以 C6 为例。
 
 ```sh
 python -m pip install esptool==4.11.0
-python -m esptool --chip esp32c3 --port /dev/ttyACM0 write_flash 0x0 wol-esp32-c3-full.bin
+python -m esptool --chip esp32c6 --port /dev/ttyACM0 write_flash 0x0 wol-esp32-c6-full.bin
 ```
 
-使用 S3 整包时，将芯片参数和文件名分别改为 `esp32s3` 和 `wol-esp32-s3-full.bin`。`*-app.bin` 是应用程序镜像，适用于分区表相同的已有安装。首次烧录用 `*-full.bin` 或 PlatformIO 上传。
+`*-app.bin` 是应用程序镜像，适用于分区表相同的已有安装。首次烧录用 `*-full.bin` 或 PlatformIO 上传。
 
-烧录后退出串口监视器，运行配置脚本。脚本会询问办公室的 2.4 GHz Wi-Fi 名称、密码和设备令牌。Wi-Fi 密码与令牌在输入时隐藏。
+### 浏览器 USB 配网
+
+烧录后，用 USB 数据线连接板卡并关闭串口监视器。用桌面版 Chrome 或 Edge 打开中继的 HTTPS 首页，点击 **网关配网**（`/provision`）。填入 2.4 GHz Wi-Fi 名称、密码和服务端的 `WOL_DEVICE_TOKEN`，确认中继 WSS 地址后点击「选择串口并写入」。
+
+页面由 Go 中继提供，浏览器使用 Web Serial 直接把配置写给本机 USB 串口。Wi-Fi 密码和设备令牌留在浏览器与板卡之间。ESP32 确认写入 NVS 后会重启，可以返回首页查看网关是否上线。已有支持 USB 串口配网的固件也可以直接使用该页面。
+
+### 命令行配网
+
+也可以用 Python 脚本通过同一个串口协议配置，也适用于浏览器无法访问串口的场景。
 
 ```sh
 python scripts/provision.py /dev/ttyACM0 --url wss://wol.example.com/ws
 ```
 
-配置写入 ESP32 NVS，板卡会重启。看到网页上的网关状态变成「在线」即可开始使用。更换路由器或令牌时，用同一个命令重新配置。串口诊断可用 `pio device monitor --port /dev/ttyACM0`。若板卡已连 Wi-Fi 但迟迟不上线，检查 2.4 GHz 网络的 DNS、UDP 123 时间同步、证书全链、WSS 转发、时钟和令牌。
+更换路由器或令牌时重新配网。若板卡已连 Wi-Fi 但迟迟不上线，可用 `pio device monitor --port /dev/ttyACM0` 查看串口日志，并检查 2.4 GHz 网络的 DNS、UDP 123 时间同步、证书全链、WSS 转发和令牌。
 
 **自定义 CA。** 在本地创建 `src/ca_override.h`，用 PEM 格式的受信根 CA 替换内置根证书后重新烧录。客户端仍会检查证书链、有效期和域名。该文件已加入 Git 忽略规则。
 
@@ -119,7 +135,7 @@ docker compose up -d
 
 ## 5. 持续集成与发布
 
-GitHub Actions 按改动路径运行。固件代码或 PlatformIO 配置变化时，构建 C3 和 S3，推送 `firmware-v*` 标签后发布固件和校验值。服务端或镜像构建文件变化时，测试并编译 Linux amd64 和 arm64 的 Go 二进制。推送到 `main` 或推送 `server-v*` 标签时，工作流把对应的二进制打包成 GHCR 多架构镜像。可在 Actions 页面独立手动运行两条工作流。服务端镜像名为 `ghcr.io/qaq112233/esp32-wol`，`main` 的构建发布 `latest` 和提交 SHA 标签，服务端版本构建发布对应的 `server-v*` 标签。
+GitHub Actions 按改动路径运行。固件代码或 PlatformIO 配置变化时，构建 C3、S3 和 C6，推送 `firmware-v*` 标签后发布固件和校验值。服务端或镜像构建文件变化时，测试并编译 Linux amd64 和 arm64 的 Go 二进制。推送到 `main` 或推送 `server-v*` 标签时，工作流把对应的二进制打包成 GHCR 多架构镜像。可在 Actions 页面独立手动运行两条工作流。服务端镜像名为 `ghcr.io/qaq112233/esp32-wol`，`main` 的构建发布 `latest` 和提交 SHA 标签，服务端版本构建发布对应的 `server-v*` 标签。
 
 新增 ESP32 板型时，添加一个 PlatformIO 构建环境，再在 [固件工作流](.github/workflows/firmware.yml) 的矩阵中登记环境名、芯片参数和 Flash 容量。
 
@@ -129,7 +145,7 @@ GitHub Actions 按改动路径运行。固件代码或 PlatformIO 配置变化�
 
 上游采用 Arduino ESP32、Go 与 Gorilla WebSocket。其主要问题是 WebSocket 通用转发缺少完整的认证门槛，设备与浏览器可使用同一类凭据，日志与 URL 会暴露部分凭据。电脑列表使用板卡 NVS 和数组下标，重连时网页依赖板卡重新提供列表，同时编辑时可能操作到已移动的下标。扫描和断线重试有阻塞式路径，WOL 广播地址按固定 /24 计算。
 
-本项目保留 ESP32 主动建立 WebSocket、Go 中继、Magic Packet 和 ARP 扫描，将浏览器操作改为同源 HTTP API。浏览器使用独立的 12 小时 HttpOnly、Secure、SameSite 会话。登录每来源每 5 分钟最多 8 次，全局每分钟最多 40 次。ESP32 在 WebSocket 握手阶段使用独立的 Bearer 令牌。固件用 Arduino 自带的 Espressif WebSocket 客户端处理心跳与重连。支持同一时间连接一块板卡。
+本项目保留 ESP32 主动建立 WebSocket、Go 中继、Magic Packet 和 ARP 扫描，将浏览器操作改为同源 HTTP API。浏览器使用独立的 12 小时 HttpOnly、Secure、SameSite 会话。登录每来源每 5 分钟最多 8 次，全局每分钟最多 40 次。ESP32 在 WebSocket 握手阶段使用独立的 Bearer 令牌。固件用 Espressif WebSocket 客户端处理心跳与重连。支持同一时间连接一块板卡。
 
 电脑以固定 ID 保存，修改、删除和唤醒需携带当前配置版本。JSON 文件通过同目录临时文件与原子替换保存。每条唤醒指令有独立 ID 和 5 秒有效期。固件会检查有效期并对近期 ID 去重，中继限制同一目标的并发唤醒，超时或断线时显示未确认并结束请求。设备不会在重连后收到离线队列。固件扫描分批执行，Wi-Fi 会自动重连，Arduino 主循环启用了任务看门狗。
 
