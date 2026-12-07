@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ESP32 网关配网 · 远程唤醒</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/provision.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="/" aria-label="远程唤醒首页">
+        <span class="brand-icon" aria-hidden="true">⏻</span><span>远程唤醒</span>
+      </a>
+      <a class="button quiet nav-link" href="/">返回电脑列表</a>
+    </div>
+  </header>
+  <main>
+    <section class="login provision panel" aria-labelledby="heading">
+      <h1 id="heading">ESP32 网关配网</h1>
+      <p class="hint">使用桌面版 Chrome 或 Edge，通过 USB 连接已烧录 WOL 固件的 ESP32。开始前请关闭串口监视器。</p>
+      <form id="provision-form" method="post" autocomplete="off">
+        <fieldset id="provision-fields" disabled>
+          <label for="ssid">2.4 GHz Wi-Fi 名称</label>
+          <input id="ssid" required maxlength="32" autocapitalize="none" spellcheck="false">
+          <label for="wifi-password">Wi-Fi 密码 <span class="hint">（开放网络留空）</span></label>
+          <input id="wifi-password" type="password" maxlength="64">
+          <label for="relay-url">中继 WSS 地址</label>
+          <input id="relay-url" type="url" required maxlength="192" placeholder="wss://wol.example.com/ws" autocapitalize="none" spellcheck="false">
+          <label for="device-token">设备令牌 <span class="hint">（服务端的 WOL_DEVICE_TOKEN）</span></label>
+          <input id="device-token" type="password" required maxlength="64" spellcheck="false">
+          <p class="hint">凭据仅通过 USB 写入你选择的板卡。</p>
+          <button type="submit" class="button primary">选择串口并写入</button>
+        </fieldset>
+      </form>
+      <p id="provision-status" class="provision-status" role="status" aria-live="polite"></p>
+      <noscript><p class="hint">串口配网需要启用 JavaScript。</p></noscript>
+    </section>
+  </main>
+</body>
+</html>

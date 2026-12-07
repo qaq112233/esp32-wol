@@ -382,3 +382,19 @@ func TestDisconnectedWakeIsUnconfirmed(t *testing.T) {
 		t.Fatal("unexpected replay after reconnection")
 	}
 }
+
+func TestProvisionPageUsesLocalSerial(t *testing.T) {
+	s := newTestService(t)
+	page := s.request(http.MethodGet, "/provision", nil, 0, nil, "")
+	testStatus(t, page, http.StatusOK)
+	policy := page.Header().Get("Content-Security-Policy")
+	if !strings.Contains(policy, "connect-src 'none'") || !strings.Contains(policy, "form-action 'none'") {
+		t.Fatalf("unexpected provisioning CSP: %s", policy)
+	}
+	if !strings.Contains(page.Body.String(), `src="/provision.js"`) {
+		t.Fatal("provisioning page does not load its embedded script")
+	}
+	script := s.request(http.MethodGet, "/provision.js", nil, 0, nil, "")
+	testStatus(t, script, http.StatusOK)
+	testStatus(t, s.request(http.MethodPost, "/provision", nil, 0, nil, ""), http.StatusMethodNotAllowed)
+}

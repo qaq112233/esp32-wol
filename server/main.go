@@ -142,6 +142,10 @@ func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /{$}", static)
 	mux.Handle("GET /app.js", static)
+	mux.Handle("GET /provision.js", static)
+	mux.HandleFunc("GET /provision", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, files, "provision.html")
+	})
 	mux.Handle("GET /style.css", static)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -159,7 +163,13 @@ func (s *server) routes() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'")
+		policy := "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'"
+		if r.URL.Path == "/provision" {
+			policy += "; form-action 'none'; connect-src 'none'"
+		} else {
+			policy += "; form-action 'self'"
+		}
+		w.Header().Set("Content-Security-Policy", policy)
 		hostMatches := strings.EqualFold(r.Host, s.config.host)
 		// The ESP-IDF client includes the default port in its Host header.
 		if r.URL.Path == "/ws" && s.config.secure && strings.EqualFold(r.Host, s.config.host+":443") {

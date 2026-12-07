@@ -177,3 +177,16 @@ progress { width: 100%; margin-top: 0.5rem; accent-color: var(--accent); }
   .gateway { padding-inline: 0.85rem; }
   .device { padding-inline: 0.85rem; }
 }
+
+.nav-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.provision { max-width: 34rem; }
+.provision fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.provision fieldset > .hint { margin: 0.8rem 0; }
+.provision-status { min-height: 1.5em; margin-top: 0.75rem; color: var(--muted); }
+.provision-status[data-tone="error"] { color: var(--bad); }
+.provision-status[data-tone="success"] { color: var(--good); }
