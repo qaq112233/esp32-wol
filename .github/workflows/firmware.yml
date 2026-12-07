@@ -1,0 +1,82 @@
+name: ESP32 firmware
+
+on:
+  push:
+    branches: [main]
+    tags: ['firmware-v*']
+    paths:
+      - 'src/**'
+      - 'platformio.ini'
+      - '.github/workflows/firmware.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'platformio.ini'
+      - '.github/workflows/firmware.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - environment: esp32-c3
+            chip: esp32c3
+            flash_size: 4MB
+          - environment: esp32-s3
+            chip: esp32s3
+            flash_size: 8MB
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install platformio==6.1.19 esptool==4.11.0
+      - name: Build firmware
+        run: pio run -e "$PIO_ENV"
+        env:
+          PIO_ENV: ${{ matrix.environment }}
+      - name: Package flash images
+        env:
+          PIO_ENV: ${{ matrix.environment }}
+          CHIP: ${{ matrix.chip }}
+          FLASH_SIZE: ${{ matrix.flash_size }}
+        run: |
+          mkdir -p dist
+          build=".pio/build/$PIO_ENV"
+          partitions="$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions"
+          cp "$build/firmware.bin" "dist/wol-$PIO_ENV-app.bin"
+          python -m esptool --chip "$CHIP" merge_bin \
+            --flash_mode dio --flash_size "$FLASH_SIZE" \
+            -o "dist/wol-$PIO_ENV-full.bin" \
+            0x0 "$build/bootloader.bin" 0x8000 "$build/partitions.bin" \
+            0xe000 "$partitions/boot_app0.bin" 0x10000 "$build/firmware.bin"
+          ( cd dist && sha256sum ./*.bin > "SHA256SUMS-$PIO_ENV.txt" )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wol-${{ matrix.environment }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/firmware-v')
+    needs: firmware
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wol-*
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --verify-tag --generate-notes dist/*

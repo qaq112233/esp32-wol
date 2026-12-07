@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>远程唤醒 · ESP32 WOL</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="/" aria-label="远程唤醒首页">
+        <span class="brand-icon" aria-hidden="true">⏻</span><span>远程唤醒</span>
+      </a>
+      <div class="top-actions">
+        <button id="theme" type="button" class="button quiet">切换主题</button>
+        <button id="logout" type="button" class="button quiet" hidden>退出</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section id="login-panel" class="login panel" hidden>
+      <h1>登录远程唤醒</h1>
+      <form id="login-form">
+        <label for="password">共享密码</label>
+        <input id="password" type="password" autocomplete="current-password" required maxlength="256">
+        <p id="login-error" class="form-error" role="alert"></p>
+        <button type="submit" class="button primary">登录</button>
+      </form>
+    </section>
+
+    <div id="workspace" hidden>
+      <section class="gateway panel" aria-labelledby="gateway-heading">
+        <div>
+          <h2 id="gateway-heading">ESP32 网关</h2>
+          <p id="gateway-detail">正在检查网关状态</p>
+        </div>
+        <span id="gateway-status" class="badge">检查中</span>
+      </section>
+
+      <section aria-labelledby="computer-heading">
+        <div class="section-heading">
+          <div>
+            <h1 id="computer-heading">电脑列表</h1>
+            <p id="computer-count"></p>
+          </div>
+          <div class="actions">
+            <button id="open-scan" type="button" class="button">局域网扫描</button>
+            <button id="add-device" type="button" class="button primary">添加电脑</button>
+          </div>
+        </div>
+        <ul id="devices" class="devices"></ul>
+        <p id="empty" class="panel empty" hidden>还没有电脑。你可以手动添加，也可以从局域网扫描结果中添加。</p>
+        <p class="hint">在线状态通过 ESP32 探测。未响应可能是休眠、地址变化或防火墙拦截。</p>
+      </section>
+
+      <details class="panel activity">
+        <summary>唤醒记录</summary>
+        <ul id="history" class="history"></ul>
+      </details>
+    </div>
+
+    <p id="initial-status" class="hint" role="status">正在连接服务…</p>
+  </main>
+
+  <dialog id="editor" aria-labelledby="editor-heading">
+    <form id="editor-form">
+      <h2 id="editor-heading">添加电脑</h2>
+      <label for="name">电脑名称</label>
+      <input id="name" required maxlength="96" placeholder="例如办公室主机">
+      <label for="mac">MAC 地址</label>
+      <input id="mac" required maxlength="32" placeholder="00:11:22:33:44:55" autocomplete="off" spellcheck="false">
+      <label for="ip">IPv4 地址 <span class="hint">（选填，用于检测在线状态）</span></label>
+      <input id="ip" maxlength="15" placeholder="192.168.1.20" autocomplete="off" spellcheck="false">
+      <p id="editor-error" class="form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="remove-device" type="button" class="button danger" hidden>删除电脑</button>
+        <button type="button" class="button" data-close>取消</button>
+        <button type="submit" class="button primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="scan" aria-labelledby="scan-heading">
+    <div class="dialog-body">
+      <div class="dialog-heading">
+        <h2 id="scan-heading">局域网扫描</h2>
+        <button type="button" class="button quiet" data-close>关闭</button>
+      </div>
+      <p id="scan-status" class="hint" role="status"></p>
+      <progress id="scan-progress" max="100" value="0" hidden></progress>
+      <ul id="scan-results" class="scan-results"></ul>
+      <div class="dialog-actions">
+        <button id="start-scan" type="button" class="button primary">开始扫描</button>
+      </div>
+    </div>
+  </dialog>
+
+  <template id="device-row">
+    <li class="panel device">
+      <div class="device-description">
+        <h3></h3>
+        <p class="addresses"></p>
+        <span class="badge computer-status"></span>
+      </div>
+      <div class="actions device-actions">
+        <button type="button" class="button edit">编辑</button>
+        <button type="button" class="button wake">远程开机</button>
+      </div>
+    </li>
+  </template>
+  <div id="notice" class="notice" role="status" hidden></div>
+</body>
+</html>

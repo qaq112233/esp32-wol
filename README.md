@@ -1,0 +1,138 @@
+# ESP32 远程唤醒
+
+从浏览器选择办公室的电脑，由局域网里的 ESP32 发送 Wake-on-LAN Magic Packet。ESP32 主动连接公网中继，办公室路由器无需开放入站端口。默认板型是 **4 MB ESP32-C3**，同时支持 ESP32-S3。
+
+```mermaid
+flowchart LR
+    Web["浏览器"] -->|HTTPS| Proxy["OpenResty / Nginx"]
+    Proxy --> Relay["Go 中继"]
+    ESP["办公室 ESP32"] -->|主动建立 WSS| Proxy
+    ESP -->|UDP 9| PC["办公室电脑"]
+    Relay --- Data["持久化 state.json"]
+```
+
+## 1. 在公网服务器部署
+
+准备一个指向服务器的域名，以及该域名的 TLS 证书与完整证书链。固件内置 Let's Encrypt 的 ISRG Root X1 和 X2。使用其他 CA 时，见下方自定义证书说明。保持公网服务器时钟同步。
+
+在项目根目录运行以下命令，创建配置并生成两份独立的随机值。
+
+```sh
+umask 077
+cp .env.example .env
+openssl rand -hex 32
+openssl rand -hex 32
+```
+
+在 `.env` 中按下表填写配置。
+
+| 字段 | 值 |
+| --- | --- |
+| `WOL_PUBLIC_ORIGIN` | 浏览器使用的完整来源，例如 `https://wol.example.com`，末尾省略斜杠 |
+| `WOL_PASSWORD` | 网页共享密码，建议使用第一份随机值，最少 16 个字符 |
+| `WOL_DEVICE_TOKEN` | ESP32 专用令牌，填写另一份 64 个十六进制字符的随机值 |
+| `WOL_HOST_PORT` | 中继在宿主机回环地址上使用的端口，默认为 8080 |
+| `WOL_TRUSTED_PROXY` | 可选。填写中继实际看到的单个反代 TCP 对端 IP，启用基于 `X-Real-IP` 的每来源限速 |
+
+```sh
+docker compose up -d --build
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/healthz
+```
+
+健康检查应返回 `204`。把 [反向代理示例](deploy/nginx.conf) 放到 OpenResty 或 Nginx 的 `http {}` 配置范围内。替换域名、证书路径和上游端口，然后执行 `openresty -t` 或 `nginx -t` 检查并重载。保留 `/ws` 的 Upgrade、Connection 和 Host 转发配置。公网访问使用 443，80 用于跳转。Compose 将中继端口绑定到宿主机的 `127.0.0.1`。
+
+示例以反代运行在宿主机为前提。如果反代也在 Docker 中，可让它加入中继的 Docker 网络，将两处反代上游改为 `http://wol:8080`，并移除 Compose 的 `ports` 映射。使用真实来源 IP 限速时，将代理的 TCP 对端地址填入 `WOL_TRUSTED_PROXY`，由反代覆盖 `X-Real-IP`。留空时，同一个代理后的访问共享该来源的登录额度。
+
+## 2. 编译、烧录和配置 ESP32
+
+开发机建议使用 Python 3.12 和 PlatformIO。默认 C3 环境为 `esp32-c3-devkitm-1`，适用于匹配该 Flash 配置的 4 MB C3 板。S3 配置面向 8 MB 的 ESP32-S3-DevKitC-1-N8。上电前请确认实际芯片与 Flash 容量。
+
+```sh
+python -m pip install platformio==6.1.19
+pio device list
+pio run
+pio run -t upload --upload-port /dev/ttyACM0
+```
+
+用 S3 时，把上述两个 `pio run` 命令都加上 `-e esp32-s3`。将端口换成实际设备，常见值为 `/dev/ttyACM0`、`/dev/ttyUSB0` 或 Windows 的 `COM5`。Native USB CDC 和板载 USB 转 UART 均可用于配置。首次无法自动进入下载模式时，按住 BOOT，按下并松开 RESET/EN，再松开 BOOT 后重试烧录。
+
+也可以使用 GitHub Release 的对应板型整包固件。核对随附的 `SHA256SUMS` 文件后，用下列命令从地址 `0x0` 写入。
+
+```sh
+python -m pip install esptool==4.11.0
+python -m esptool --chip esp32c3 --port /dev/ttyACM0 write_flash 0x0 wol-esp32-c3-full.bin
+```
+
+使用 S3 整包时，将芯片参数和文件名分别改为 `esp32s3` 和 `wol-esp32-s3-full.bin`。`*-app.bin` 是应用程序镜像，适用于分区表相同的已有安装。首次烧录用 `*-full.bin` 或 PlatformIO 上传。
+
+烧录后退出串口监视器，运行配置脚本。脚本会询问办公室的 2.4 GHz Wi-Fi 名称、密码和设备令牌。Wi-Fi 密码与令牌在输入时隐藏。
+
+```sh
+python scripts/provision.py /dev/ttyACM0 --url wss://wol.example.com/ws
+```
+
+配置写入 ESP32 NVS，板卡会重启。看到网页上的网关状态变成「在线」即可开始使用。更换路由器或令牌时，用同一个命令重新配置。串口诊断可用 `pio device monitor --port /dev/ttyACM0`。若板卡已连 Wi-Fi 但迟迟不上线，检查 2.4 GHz 网络的 DNS、UDP 123 时间同步、证书全链、WSS 转发、时钟和令牌。
+
+**自定义 CA。** 在本地创建 `src/ca_override.h`，用 PEM 格式的受信根 CA 替换内置根证书后重新烧录。客户端仍会检查证书链、有效期和域名。该文件已加入 Git 忽略规则。
+
+```cpp
+#pragma once
+static constexpr char relayCA[] = R"PEM(-----BEGIN CERTIFICATE-----
+在这里放入实际根 CA 的 PEM 正文
+-----END CERTIFICATE-----
+)PEM";
+```
+
+## 3. 添加电脑并唤醒
+
+1. 在 BIOS/UEFI 启用 Wake-on-LAN 或 PCIe 唤醒，在操作系统的有线网卡中启用 Magic Packet 唤醒。部分机器在关机时会切断网卡供电，可先从睡眠状态验证。ESP32 所在的 Wi-Fi 需要能与目标有线网段交换广播，访客网络或 AP 隔离可能影响发送。
+2. 用共享密码登录。点击「添加电脑」填写名称和**有线网卡**的 MAC，或从「局域网扫描」选择已有结果。扫描分批发送 ARP 查询，在有 mDNS 工作站记录时补充主机名。扫描最多返回 64 台设备，搜索范围是 ESP32 所在子网中的本地 /24 范围或更小子网。关机的电脑可手动添加。
+3. 如要显示在线状态，填写电脑 IPv4 并建议在路由器做 DHCP 地址保留。ESP32 通过 ICMP 响应和 ARP MAC 匹配确认「在线」。防火墙可能拦截 ICMP，这时页面显示「未响应」。未填 IP、探测数据过期或网关不在线时显示「未知」。
+4. 点击「远程开机」。只有 ESP32 确认 UDP 已发送，网页才显示「唤醒包已发送」。填写 IP 的电脑会在约 3 秒后优先复查，随后在约一分钟内继续尝试，探测到响应后显示「在线」。
+
+所有登录者共享同一份最多 64 台的电脑列表。改名、地址修改和删除在服务器上持久化，其他打开的浏览器会自动刷新。管理操作在板卡离线时仍可使用。唤醒记录保存最近 30 天内的最多 200 条，记录时间、目标名称和结果。页面支持浅色和深色模式。
+
+## 4. 备份、迁移与升级
+
+把服务器的 `.env` 和数据卷中的 `state.json` 一起备份。配置中含密码和设备令牌，备份文件应限制读取权限。
+
+```sh
+umask 077
+mkdir -p backup
+cp .env backup/wol.env
+docker compose cp wol:/data/state.json backup/state.json
+```
+
+迁移时先把 `backup/wol.env` 恢复为新服务器的 `.env`，启动一次 Compose 创建卷，再按以下步骤停止中继并恢复文件。
+
+```sh
+docker compose up -d --build
+docker compose stop wol
+wol_volume=$(docker inspect "$(docker compose ps -aq wol)" \
+  --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}')
+docker run --rm -v "$wol_volume:/data" -v "$PWD/backup:/backup:ro" alpine:3.22 \
+  sh -ec 'cp /backup/state.json /data/.restoring && chown 65532:65532 /data/.restoring && chmod 600 /data/.restoring && mv /data/.restoring /data/state.json'
+docker compose up -d
+```
+
+服务端常规升级先备份，再用新版代码运行 `docker compose up -d --build`。服务器重启后 ESP32 会自动重新连接，浏览器需要再次登录。固件升级使用相同板型和分区表重新烧录，保留 NVS 分区即可保留 Wi-Fi 和中继配置。
+
+## 5. 持续集成与发布
+
+GitHub Actions 按改动路径运行。固件代码或 PlatformIO 配置变化时，构建 C3 和 S3，推送 `firmware-v*` 标签后发布固件和校验值。服务端或镜像构建文件变化时，测试并编译 Linux amd64 和 arm64 的 Go 二进制。推送到 `main` 或推送 `server-v*` 标签时，工作流把对应的二进制打包成 GHCR 多架构镜像。可在 Actions 页面独立手动运行两条工作流。服务端镜像名为 `ghcr.io/qaq112233/esp32-wol`，`main` 的构建发布 `latest` 和提交 SHA 标签，服务端版本构建发布对应的 `server-v*` 标签。
+
+新增 ESP32 板型时，添加一个 PlatformIO 构建环境，再在 [固件工作流](.github/workflows/firmware.yml) 的矩阵中登记环境名、芯片参数和 Flash 容量。
+
+**从上游旧版迁移。** 新版网关和中继需要配套升级。旧版电脑列表在原板卡 NVS，可升级前记录旧网页的名称与 MAC。如果原板卡已经刷了新版但 NVS 仍在，运行 `python scripts/provision.py /dev/ttyACM0 --export-legacy` 导出旧列表。随后在新版网页重新添加。新版统一由服务端保存电脑，配置改由 USB 串口完成。请生成新的共享密码和设备令牌。
+
+## 实现与上游审查
+
+上游采用 Arduino ESP32、Go 与 Gorilla WebSocket。其主要问题是 WebSocket 通用转发缺少完整的认证门槛，设备与浏览器可使用同一类凭据，日志与 URL 会暴露部分凭据。电脑列表使用板卡 NVS 和数组下标，重连时网页依赖板卡重新提供列表，同时编辑时可能操作到已移动的下标。扫描和断线重试有阻塞式路径，WOL 广播地址按固定 /24 计算。
+
+本项目保留 ESP32 主动建立 WebSocket、Go 中继、Magic Packet 和 ARP 扫描，将浏览器操作改为同源 HTTP API。浏览器使用独立的 12 小时 HttpOnly、Secure、SameSite 会话。登录每来源每 5 分钟最多 8 次，全局每分钟最多 40 次。ESP32 在 WebSocket 握手阶段使用独立的 Bearer 令牌。固件用 Arduino 自带的 Espressif WebSocket 客户端处理心跳与重连。支持同一时间连接一块板卡。
+
+电脑以固定 ID 保存，修改、删除和唤醒需携带当前配置版本。JSON 文件通过同目录临时文件与原子替换保存。每条唤醒指令有独立 ID 和 5 秒有效期。固件会检查有效期并对近期 ID 去重，中继限制同一目标的并发唤醒，超时或断线时显示未确认并结束请求。设备不会在重连后收到离线队列。固件扫描分批执行，Wi-Fi 会自动重连，Arduino 主循环启用了任务看门狗。
+
+本地开发可用 Go 1.26 或更高版本运行 `cd server && go test -race ./...`。仅调试网页时，可以使用 `WOL_PUBLIC_ORIGIN=http://127.0.0.1:8080`，并直接监听同一个回环地址；设置 `WOL_PASSWORD` 和 `WOL_DEVICE_TOKEN` 后运行 `go run -buildvcs=false .`。
+
+上游基线为 MatrixSeven 的 `5171c7d`，项目沿用上游标注的 MIT License，详见 [许可证](LICENSE)。 [esp32-wol-online](https://github.com/MatrixSeven/esp32-wol-online/tree/5171c7d)

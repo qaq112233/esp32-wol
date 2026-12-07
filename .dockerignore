@@ -1,0 +1,11 @@
+*
+!server/
+!server/*.go
+!server/go.mod
+!server/go.sum
+!server/templates/
+!server/templates/**
+server/*_test.go
+!dist/
+!dist/linux-*/
+!dist/linux-*/wol-relay

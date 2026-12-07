@@ -1,0 +1,143 @@
+name: Go server and container
+
+on:
+  push:
+    branches: [main]
+    tags: ['server-v*']
+    paths:
+      - 'server/**'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/server.yml'
+  pull_request:
+    paths:
+      - 'server/**'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/server.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: server/go.sum
+      - working-directory: server
+        run: go test -race ./...
+
+  build:
+    name: Build Go for Linux ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: server/go.sum
+      - name: Compile and checksum
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p "dist/linux-$GOARCH"
+          go -C server build -buildvcs=false -trimpath -ldflags="-s -w" \
+            -o "../dist/linux-$GOARCH/wol-relay" .
+          ( cd "dist/linux-$GOARCH" && sha256sum wol-relay > SHA256SUMS )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/linux-${{ matrix.arch }}/
+          if-no-files-found: error
+
+  publish:
+    name: Publish multi-arch image to GHCR
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/server-v'))
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
+          path: dist
+      - name: Verify build artifacts
+        run: |
+          for arch in amd64 arm64; do
+            ( cd "dist/linux-$arch" && sha256sum -c SHA256SUMS )
+          done
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@v5
+        id: metadata
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=tag
+            type=sha,format=long
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: WOL_BINARY_SOURCE=prebuilt
+          push: true
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+      - name: Verify published binaries and start the container
+        env:
+          IMAGE_TAGS: ${{ steps.metadata.outputs.tags }}
+        run: |
+          image="${IMAGE_TAGS%%$'\n'*}"
+          index="$(docker buildx imagetools inspect "$image" --raw)"
+          volume="$(docker volume create)"
+          running=
+          extracted=
+          cleanup() {
+            if [[ -n "$extracted" ]]; then docker rm -f "$extracted"; fi
+            if [[ -n "$running" ]]; then docker rm -f "$running"; fi
+            docker volume rm "$volume"
+          }
+          trap cleanup EXIT
+          for arch in amd64 arm64; do
+            digest="$(jq -er --arg arch "$arch" \
+              '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest' \
+              <<< "$index")"
+            extracted="$(docker create --platform "linux/$arch" "$image@$digest")"
+            docker cp "$extracted:/wol-relay" "dist/wol-relay-image-$arch"
+            cmp "dist/linux-$arch/wol-relay" "dist/wol-relay-image-$arch"
+            docker rm "$extracted"
+            extracted=
+            if [[ "$arch" == amd64 ]]; then
+              running="$(docker run -d --platform linux/amd64 -p 127.0.0.1::8080 \
+                --mount "type=volume,src=$volume,dst=/data" \
+                -e WOL_PUBLIC_ORIGIN=https://wol.example.test \
+                -e WOL_PASSWORD="$(openssl rand -hex 32)" \
+                -e WOL_DEVICE_TOKEN="$(openssl rand -hex 32)" \
+                "$image@$digest")"
+              curl --retry 5 --retry-connrefused --fail --silent --show-error \
+                "http://$(docker port "$running" 8080/tcp)/healthz" || {
+                  docker logs "$running"
+                  exit 1
+                }
+            fi
+          done
