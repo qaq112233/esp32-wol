@@ -15,7 +15,15 @@ flowchart LR
 
 准备一个指向服务器的域名，以及该域名的 TLS 证书与完整证书链。固件内置 Let's Encrypt 的 ISRG Root X1 和 X2。使用其他 CA 时，见下方自定义证书说明。保持公网服务器时钟同步。
 
-在项目根目录运行以下命令，创建配置并生成两份独立的随机值。
+### 准备 `.env`
+
+在部署目录准备 `.env.example`。已克隆仓库时，直接在项目根目录操作。使用预构建镜像时，可以在部署目录下载模板。
+
+```sh
+curl -fsSLo .env.example https://raw.githubusercontent.com/qaq112233/esp32-wol/main/.env.example
+```
+
+创建配置并生成两份独立的随机值。
 
 ```sh
 umask 077
@@ -34,12 +42,56 @@ openssl rand -hex 32
 | `WOL_HOST_PORT` | 中继在宿主机回环地址上使用的端口，默认为 8080 |
 | `WOL_TRUSTED_PROXY` | 可选。填写中继实际看到的单个反代 TCP 对端 IP，启用基于 `X-Real-IP` 的每来源限速 |
 
+### 使用 Docker Compose 启动
+
+使用 GHCR 上已构建的 amd64 或 arm64 镜像时，将下面的配置保存为 `compose.yaml`，与 `.env` 放在同一目录。 [Compose 文件](deploy/compose.yaml)
+
+```yaml
+services:
+  wol:
+    image: ghcr.io/qaq112233/esp32-wol:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      WOL_LISTEN: ':8080'
+      WOL_DATA_DIR: /data
+    ports:
+      - '127.0.0.1:${WOL_HOST_PORT:-8080}:8080'
+    volumes:
+      - wol-data:/data
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      options:
+        max-size: 10m
+        max-file: '3'
+volumes:
+  wol-data:
+```
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+如需从源码构建，在项目根目录使用仓库自带的 Compose 文件。 [源码构建配置](compose.yaml)
+
 ```sh
 docker compose up -d --build
+```
+
+### 健康检查和 HTTPS 反代
+
+启动后检查中继是否返回 HTTP `204`。如果修改了 `WOL_HOST_PORT`，将命令中的 `8080` 替换为实际端口。
+
+```sh
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/healthz
 ```
 
-健康检查应返回 `204`。把 [反向代理示例](deploy/nginx.conf) 放到 OpenResty 或 Nginx 的 `http {}` 配置范围内。替换域名、证书路径和上游端口，然后执行 `openresty -t` 或 `nginx -t` 检查并重载。保留 `/ws` 的 Upgrade、Connection 和 Host 转发配置。公网访问使用 443，80 用于跳转。Compose 将中继端口绑定到宿主机的 `127.0.0.1`。
+把反向代理配置放到 OpenResty 或 Nginx 的 `http {}` 配置范围内。替换域名、证书路径和上游端口，然后执行 `openresty -t` 或 `nginx -t` 检查并重载。保留 `/ws` 的 Upgrade、Connection 和 Host 转发配置。公网访问使用 443，80 用于跳转。Compose 将中继端口绑定到宿主机的 `127.0.0.1`。 [反向代理示例](deploy/nginx.conf)
 
 示例以反代运行在宿主机为前提。如果反代也在 Docker 中，可让它加入中继的 Docker 网络，将两处反代上游改为 `http://wol:8080`，并移除 Compose 的 `ports` 映射。使用真实来源 IP 限速时，将代理的 TCP 对端地址填入 `WOL_TRUSTED_PROXY`，由反代覆盖 `X-Real-IP`。留空时，同一个代理后的访问共享该来源的登录额度。
 
@@ -119,10 +171,9 @@ cp .env backup/wol.env
 docker compose cp wol:/data/state.json backup/state.json
 ```
 
-迁移时先把 `backup/wol.env` 恢复为新服务器的 `.env`，启动一次 Compose 创建卷，再按以下步骤停止中继并恢复文件。
+迁移时先把 `backup/wol.env` 恢复为新服务器的 `.env`，按第 1 节所选的部署方式启动一次 Compose 创建卷，再按以下步骤停止中继并恢复文件。
 
 ```sh
-docker compose up -d --build
 docker compose stop wol
 wol_volume=$(docker inspect "$(docker compose ps -aq wol)" \
   --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}')
@@ -131,7 +182,7 @@ docker run --rm -v "$wol_volume:/data" -v "$PWD/backup:/backup:ro" alpine:3.22 \
 docker compose up -d
 ```
 
-服务端常规升级先备份，再用新版代码运行 `docker compose up -d --build`。服务器重启后 ESP32 会自动重新连接，浏览器需要再次登录。固件升级使用相同板型和分区表重新烧录，保留 NVS 分区即可保留 Wi-Fi 和中继配置。
+服务端常规升级先备份。使用预构建镜像时，依次运行 `docker compose pull` 和 `docker compose up -d`。从源码构建时，更新仓库后运行 `docker compose up -d --build`。服务器重启后 ESP32 会自动重新连接，浏览器需要再次登录。固件升级使用相同板型和分区表重新烧录，保留 NVS 分区即可保留 Wi-Fi 和中继配置。
 
 ## 5. 持续集成与发布
 
