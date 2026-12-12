@@ -15,50 +15,41 @@ flowchart LR
 
 准备一个指向服务器的域名，以及该域名的 TLS 证书与完整证书链。固件内置 Let's Encrypt 的 ISRG Root X1 和 X2。使用其他 CA 时，见下方自定义证书说明。保持公网服务器时钟同步。
 
-### 准备 `.env`
+### 使用 Docker Compose 部署
 
-在部署目录准备 `.env.example`。已克隆仓库时，直接在项目根目录操作。使用预构建镜像时，可以在部署目录下载模板。
+服务端支持单文件配置：环境变量直接写在 `compose.yaml` 中，数据存放在同目录下的 `data/`，不需要创建 `.env` 或 Docker 命名卷。旧版命名卷部署请先按[迁移说明](#从旧版-env-和命名卷迁移)备份数据。
 
-```sh
-curl -fsSLo .env.example https://raw.githubusercontent.com/qaq112233/esp32-wol/main/.env.example
-```
-
-创建配置并生成两份独立的随机值。
+使用 GHCR 上已构建的 amd64 或 arm64 镜像时，在独立部署目录下载 [Compose 文件](deploy/compose.yaml)，或直接保存下面的内容。不要覆盖已填写密码的配置文件。
 
 ```sh
 umask 077
-cp .env.example .env
+curl -fsSLo compose.yaml https://raw.githubusercontent.com/qaq112233/esp32-wol/main/deploy/compose.yaml
+chmod 600 compose.yaml
 openssl rand -hex 32
 openssl rand -hex 32
 ```
-
-在 `.env` 中按下表填写配置。
-
-| 字段 | 值 |
-| --- | --- |
-| `WOL_PUBLIC_ORIGIN` | 浏览器使用的完整来源，例如 `https://wol.example.com`，末尾省略斜杠 |
-| `WOL_PASSWORD` | 网页共享密码，建议使用第一份随机值，最少 16 个字符 |
-| `WOL_DEVICE_TOKEN` | ESP32 专用令牌，填写另一份 64 个十六进制字符的随机值 |
-| `WOL_HOST_PORT` | 中继在宿主机回环地址上使用的端口，默认为 8080 |
-| `WOL_TRUSTED_PROXY` | 可选。填写中继实际看到的单个反代 TCP 对端 IP，启用基于 `X-Real-IP` 的每来源限速 |
-
-### 使用 Docker Compose 启动
-
-使用 GHCR 上已构建的 amd64 或 arm64 镜像时，将下面的配置保存为 `compose.yaml`，与 `.env` 放在同一目录。 [Compose 文件](deploy/compose.yaml)
 
 ```yaml
 services:
   wol:
     image: ghcr.io/qaq112233/esp32-wol:latest
     restart: unless-stopped
-    env_file: .env
     environment:
       WOL_LISTEN: ':8080'
       WOL_DATA_DIR: /data
+      # 公网 HTTPS 地址，结尾不要加斜杠。
+      WOL_PUBLIC_ORIGIN: 'https://wol.example.com'
+      # 分别执行 openssl rand -hex 32，填写两份不同的随机值。
+      WOL_PASSWORD: ''
+      WOL_DEVICE_TOKEN: ''
+      # 可选：中继实际看到的反代 TCP 对端 IP。
+      WOL_TRUSTED_PROXY: ''
     ports:
-      - '127.0.0.1:${WOL_HOST_PORT:-8080}:8080'
+      # 仅绑定宿主机回环地址；修改宿主机端口时只改前一个 8080。
+      - '127.0.0.1:8080:8080'
     volumes:
-      - wol-data:/data
+      # 启动前按 README 创建 ./data，并授予 UID/GID 65532:65532 写权限。
+      - ./data:/data
     read_only: true
     cap_drop:
       - ALL
@@ -66,18 +57,32 @@ services:
       - no-new-privileges:true
     logging:
       options:
-        max-size: 10m
+        max-size: '10m'
         max-file: '3'
-volumes:
-  wol-data:
 ```
 
+在 `compose.yaml` 的 `environment` 中填写配置。
+
+| 字段 | 值 |
+| --- | --- |
+| `WOL_PUBLIC_ORIGIN` | 浏览器使用的完整来源，例如 `https://wol.example.com`，末尾省略斜杠 |
+| `WOL_PASSWORD` | 网页共享密码，建议使用第一份随机值，最少 16 个字符 |
+| `WOL_DEVICE_TOKEN` | ESP32 专用令牌，填写另一份 64 个十六进制字符的随机值 |
+| `WOL_TRUSTED_PROXY` | 可选。填写中继实际看到的单个反代 TCP 对端 IP，启用基于 `X-Real-IP` 的每来源限速 |
+
+修改宿主机端口时，在 `ports` 的 `127.0.0.1:8080:8080` 中只修改前一个 `8080`，后一个仍为容器内端口，与 `WOL_LISTEN` 一致。反代上游也要同步修改。
+
+**配置文件包含密码和令牌，不要将填入真实凭据的文件提交到 Git。** 镜像使用非 root 用户 `65532:65532`，普通 rootful Docker 部署须在首次启动前初始化数据目录（已是 root 时可省略 `sudo`）：
+
 ```sh
+sudo install -d -m 0700 -o 65532 -g 65532 ./data
 docker compose pull
 docker compose up -d
 ```
 
-如需从源码构建，在项目根目录使用仓库自带的 Compose 文件。 [源码构建配置](compose.yaml)
+不要直接依赖 Docker 自动创建目录，否则可能因所有者为 root 导致中继无法写入。使用 rootless Docker 或 userns-remap 时，请按实际 UID/GID 映射调整宿主机目录权限。
+
+如需从源码构建，在项目根目录使用仓库自带的 [源码构建配置](compose.yaml)，同样填写配置并初始化数据目录，再运行：
 
 ```sh
 docker compose up -d --build
@@ -85,7 +90,7 @@ docker compose up -d --build
 
 ### 健康检查和 HTTPS 反代
 
-启动后检查中继是否返回 HTTP `204`。如果修改了 `WOL_HOST_PORT`，将命令中的 `8080` 替换为实际端口。
+启动后检查中继是否返回 HTTP `204`。如果修改了 Compose 的宿主机端口，将命令中的 `8080` 替换为实际端口。
 
 ```sh
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/healthz
@@ -189,25 +194,54 @@ static constexpr char relayCA[] = R"PEM(-----BEGIN CERTIFICATE-----
 
 ## 4. 备份、迁移与升级
 
-把服务器的 `.env` 和数据卷中的 `state.json` 一起备份。配置中含密码和设备令牌，备份文件应限制读取权限。
+### 备份与恢复
+
+备份部署目录中的 `compose.yaml` 与 `data/` 即可，后者包含持久化的 `state.json`。建议停止中继后备份，避免写入期间的数据变化。备份中含密码和设备令牌，应限制读取权限。
 
 ```sh
 umask 077
 mkdir -p backup
+chmod 700 backup
+docker compose stop wol
+sudo tar -czf - compose.yaml data > backup/wol.tar.gz
+docker compose up -d
+```
+
+迁移到新服务器时，在新的部署目录恢复备份，再启动中继。若目标已有数据，请先备份，不要直接覆盖。
+
+```sh
+sudo tar -xzf backup/wol.tar.gz
+sudo chown "$(id -u):$(id -g)" ./compose.yaml
+sudo chown 65532:65532 ./data ./data/state.json
+sudo chmod 700 ./data
+sudo chmod 600 ./data/state.json ./compose.yaml
+docker compose up -d
+```
+
+### 从旧版 .env 和命名卷迁移
+
+对于仍使用 `.env` 和 `wol-data` 命名卷的部署，在原部署目录中、替换旧 Compose 配置之前，停止中继并导出数据。不要运行 `docker compose down -v`，也不要删除旧卷。
+
+```sh
+umask 077
+mkdir -p backup
+chmod 700 backup
+docker compose stop wol
 cp .env backup/wol.env
+cp compose.yaml backup/compose.old.yaml
 docker compose cp wol:/data/state.json backup/state.json
 ```
 
-迁移时先把 `backup/wol.env` 恢复为新服务器的 `.env`，按第 1 节所选的部署方式启动一次 Compose 创建卷，再按以下步骤停止中继并恢复文件。
+确认备份成功后，将 Compose 文件替换为新版，把旧 `.env` 中的域名、密码、设备令牌和可选可信代理 IP 填入 `environment`，原宿主机端口填入 `ports`。在尚无新数据的目录中恢复旧状态：
 
 ```sh
-docker compose stop wol
-wol_volume=$(docker inspect "$(docker compose ps -aq wol)" \
-  --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}')
-docker run --rm -v "$wol_volume:/data" -v "$PWD/backup:/backup:ro" alpine:3.22 \
-  sh -ec 'cp /backup/state.json /data/.restoring && chown 65532:65532 /data/.restoring && chmod 600 /data/.restoring && mv /data/.restoring /data/state.json'
+sudo install -d -m 0700 -o 65532 -g 65532 ./data
+sudo install -m 0600 -o 65532 -g 65532 backup/state.json ./data/state.json
+chmod 600 compose.yaml
 docker compose up -d
 ```
+
+确认设备列表和历史记录正常后，旧 `.env` 文件与命名卷可按需清理；验证前请保留。升级 Compose 文件时也要保留本地填写的配置。
 
 服务端常规升级先备份。使用预构建镜像时，依次运行 `docker compose pull` 和 `docker compose up -d`。从源码构建时，更新仓库后运行 `docker compose up -d --build`。服务器重启后 ESP32 会自动重新连接，浏览器需要再次登录。
 

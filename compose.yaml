@@ -2,14 +2,22 @@ services:
   wol:
     build: .
     restart: unless-stopped
-    env_file: .env
     environment:
       WOL_LISTEN: ':8080'
       WOL_DATA_DIR: /data
+      # 公网 HTTPS 地址，结尾不要加斜杠。
+      WOL_PUBLIC_ORIGIN: 'https://wol.example.com'
+      # 分别执行 openssl rand -hex 32，填写两份不同的随机值。
+      WOL_PASSWORD: ''
+      WOL_DEVICE_TOKEN: ''
+      # 可选：中继实际看到的反代 TCP 对端 IP。
+      WOL_TRUSTED_PROXY: ''
     ports:
-      - '127.0.0.1:${WOL_HOST_PORT:-8080}:8080'
+      # 仅绑定宿主机回环地址；修改宿主机端口时只改前一个 8080。
+      - '127.0.0.1:8080:8080'
     volumes:
-      - wol-data:/data
+      # 启动前按 README 创建 ./data，并授予 UID/GID 65532:65532 写权限。
+      - ./data:/data
     read_only: true
     cap_drop:
       - ALL
@@ -17,7 +25,5 @@ services:
       - no-new-privileges:true
     logging:
       options:
-        max-size: 10m
+        max-size: '10m'
         max-file: '3'
-volumes:
-  wol-data:

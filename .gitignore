@@ -44,8 +44,10 @@ server/server
 .env.local
 src/ca_override.h
 /data/
+/deploy/data/
 /server/data/
 /backup/
+/deploy/backup/
 __pycache__/
 
 /dist/
