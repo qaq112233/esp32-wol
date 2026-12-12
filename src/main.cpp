@@ -40,6 +40,7 @@ Frame incoming;
 
 esp_websocket_client_handle_t client = nullptr;
 std::atomic<uint32_t> linkGeneration{0};
+std::atomic<bool> socketStopped{false};
 uint32_t readyLink = 0;
 bool configured = false;
 bool clockStarted = false;
@@ -206,10 +207,18 @@ void logLine(const char* message) {
 }
 
 void socketEvent(void*, esp_event_base_t, int32_t event, void* value) {
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+  constexpr auto stoppedEvent = WEBSOCKET_EVENT_FINISH;
+#else
+  constexpr auto stoppedEvent = WEBSOCKET_EVENT_CLOSED;
+#endif
   if (event == WEBSOCKET_EVENT_CONNECTED || event == WEBSOCKET_EVENT_DISCONNECTED ||
-      event == WEBSOCKET_EVENT_CLOSED) {
+      event == WEBSOCKET_EVENT_CLOSED || event == stoppedEvent) {
     linkGeneration.fetch_add(1, std::memory_order_acq_rel);
     incoming.length = 0;
+    if (event == stoppedEvent) {
+      socketStopped.store(true, std::memory_order_release);
+    }
     return;
   }
   if (event != WEBSOCKET_EVENT_DATA) {
@@ -247,6 +256,9 @@ void startSocket() {
   config.task_stack = 6144;
   config.ping_interval_sec = 10;
   config.pingpong_timeout_sec = 20;
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+  config.enable_close_reconnect = true;
+#endif
   client = esp_websocket_client_init(&config);
   if (!client) {
     return;
@@ -365,6 +377,9 @@ void sendResult(const char* id, const char* outcome, uint32_t link) {
 }
 
 void setup() {
+  constexpr size_t serialBufferSize = sizeof(usbInput.line) + 128;
+  Serial.setRxBufferSize(serialBufferSize);
+  Serial0.setRxBufferSize(serialBufferSize);
   Serial.begin(115200);
   Serial0.begin(115200);
   frameQueue = xQueueCreateStatic(queueDepth, sizeof(Frame), frameQueueBuffer, &frameQueueStorage);
@@ -390,6 +405,12 @@ void loop() {
     return;
   }
   const uint32_t now = millis();
+  if (socketStopped.exchange(false, std::memory_order_acq_rel) && client) {
+    esp_websocket_client_destroy(client);
+    client = nullptr;
+    readyLink = 0;
+    lastSocketStart = now;
+  }
   const bool connected = WiFi.status() == WL_CONNECTED;
   if (wifiOnline != connected) {
     wifiOnline = connected;

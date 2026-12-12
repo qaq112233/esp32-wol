@@ -98,6 +98,14 @@ async function readReply(reader) {
   }
 }
 
+async function writePayload(writer, payload) {
+  const chunkSize = 128;
+  for (let offset = 0; offset < payload.length; offset += chunkSize) {
+    if (offset) await new Promise((resolve) => setTimeout(resolve, 25));
+    await writer.write(payload.subarray(offset, offset + chunkSize));
+  }
+}
+
 async function writeConfiguration(port, payload) {
   await port.open({ baudRate: 115200 });
   try {
@@ -114,7 +122,7 @@ async function writeConfiguration(port, payload) {
     try {
       writer = writable.getWriter();
       await Promise.race([
-        writer.write(payload).then(() => readReply(reader)),
+        writePayload(writer, payload).then(() => readReply(reader)),
         new Promise((_, reject) => {
           timeout = setTimeout(() => reject(new ProvisionError(
             "未收到 ESP32 回执。请确认串口、USB 数据线和已烧录的 WOL 固件。"

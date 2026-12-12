@@ -53,10 +53,27 @@ jobs:
           mkdir -p dist
           build=".pio/build/$PIO_ENV"
           partitions="$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions"
+          python - "$build" <<'PY'
+          import struct
+          import sys
+          from pathlib import Path
+
+          build = Path(sys.argv[1])
+          table = (build / "partitions.bin").read_bytes()
+          partitions = {
+              (kind, subtype): (offset, size)
+              for magic, kind, subtype, offset, size, label, flags in struct.iter_unpack("<HBBII16sI", table)
+              if magic == 0x50AA
+          }
+          app, capacity = partitions[(0, 0x10)]
+          nvs, length = partitions[(1, 2)]
+          if app != 0x10000 or nvs + length > app or not 0 < (build / "firmware.bin").stat().st_size <= capacity:
+              sys.exit("Unsafe app-only upgrade layout. Check app0, NVS and the documented flash command.")
+          PY
           cp "$build/firmware.bin" "dist/wol-$PIO_ENV-app.bin"
           python -m esptool --chip "$CHIP" merge_bin \
             --flash_mode dio --flash_size "$FLASH_SIZE" \
-            -o "dist/wol-$PIO_ENV-full.bin" \
+            -o "dist/wol-$PIO_ENV-factory-ERASES-NVS.bin" \
             0x0 "$build/bootloader.bin" 0x8000 "$build/partitions.bin" \
             0xe000 "$partitions/boot_app0.bin" 0x10000 "$build/firmware.bin"
           ( cd dist && sha256sum ./*.bin > "SHA256SUMS-$PIO_ENV.txt" )
@@ -82,4 +99,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" --verify-tag --generate-notes dist/*
+        run: |
+          gh release create "$TAG" --verify-tag --generate-notes --notes-file - dist/* <<'EOF'
+          **升级保留配置**：同板型、同分区表且从 app0 启动时，仅将 `*-app.bin` 写入 `0x10000`。不要整片擦除。
+
+          **首次烧录**：将 `*-factory-ERASES-NVS.bin` 写入 `0x0`。此操作会清除 Wi-Fi、中继配置和旧版电脑列表。
+          EOF

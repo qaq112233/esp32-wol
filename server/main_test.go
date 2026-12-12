@@ -291,14 +291,29 @@ func TestGatewayAuthenticationWakeScanAndReplacement(t *testing.T) {
 		t.Fatalf("unexpected scan results: %+v", state)
 	}
 
+	_, completedGeneration, _ := s.gateway.snapshot()
+	ws = s.connect(t, host, dialer)
+	waitFor(t, func() bool {
+		online, generation, _ := s.gateway.snapshot()
+		return online && generation > completedGeneration
+	})
+	if scan := s.view(t, cookie).Scan; scan.Status != "idle" || scan.Progress != 0 || len(scan.Devices) != 0 {
+		t.Fatalf("completed scan survived gateway replacement: %+v", scan)
+	}
+
 	testStatus(t, s.request("POST", "/api/scan", cookie, 0, nil, fixtureOrigin), 202)
-	readCommand(t, ws, "scan")
+	pending := readCommand(t, ws, "scan")
+	sendMessage(t, ws, gatewayMessage{Op: "scan_status", ID: pending.ID, Progress: 55, Devices: []deviceInput{item}})
+	waitFor(t, func() bool { return len(s.view(t, cookie).Scan.Devices) == 1 })
 	_, originalGeneration, _ := s.gateway.snapshot()
 	replacement := s.connect(t, host, dialer)
 	waitFor(t, func() bool {
 		online, generation, scan := s.gateway.snapshot()
 		return online && generation > originalGeneration && scan.Status == "interrupted"
 	})
+	if scan := s.view(t, cookie).Scan; scan.Progress != 0 || len(scan.Devices) != 0 {
+		t.Fatalf("partial scan survived gateway replacement: %+v", scan)
+	}
 	ws.Close()
 	replacement.Close()
 	waitFor(t, func() bool {

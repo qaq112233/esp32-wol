@@ -103,15 +103,23 @@ func (g *gateway) snapshot() (bool, uint64, scanState) {
 	return g.peer != nil, g.generation, scan
 }
 
+func (g *gateway) resetScan() {
+	status := "idle"
+	if g.scan.Status == "scanning" {
+		status = "interrupted"
+	}
+	g.scan = scanState{Status: status}
+	g.scanID = ""
+	g.scanUntil = time.Time{}
+}
+
 func (g *gateway) attach(peer *gatewayPeer) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.peer != nil {
 		g.peer.stop()
 	}
-	if g.scan.Status == "scanning" {
-		g.scan.Status = "interrupted"
-	}
+	g.resetScan()
 	g.peer = peer
 	g.generation++
 }
@@ -122,9 +130,7 @@ func (g *gateway) detach(peer *gatewayPeer) {
 	peer.stop()
 	if g.peer == peer {
 		g.peer = nil
-		if g.scan.Status == "scanning" {
-			g.scan.Status = "interrupted"
-		}
+		g.resetScan()
 	}
 }
 

@@ -116,14 +116,28 @@ pio run -e esp32-c6 -t upload --upload-port /dev/ttyACM0
 
 把环境名和端口换成实际设备。Native USB CDC 和板载 USB 转 UART 均可用于配置，串口可能显示为 `/dev/ttyACM0`、`/dev/ttyUSB0` 或 Windows 的 `COM5`。首次无法自动进入下载模式时，按住 BOOT，按下并松开 RESET/EN，再松开 BOOT 后重试烧录。
 
-也可以下载 GitHub Actions 产物或 GitHub Release 的对应板型整包。核对随附的 `SHA256SUMS` 文件后，将 `*-full.bin` 从地址 `0x0` 写入。下列命令以 C6 为例。
+### 使用预编译固件
+
+从 [GitHub Releases](https://github.com/qaq112233/esp32-wol/releases) 或 GitHub Actions 下载对应板型的镜像，用随附的 `SHA256SUMS-*.txt` 核对文件。以下命令以 C6 为例，其他板型请同时替换芯片参数、文件名和串口。
+
+| 使用场景 | 镜像 | 起始地址 | 对配置的影响 |
+| --- | --- | --- | --- |
+| 已安装本项目，板型和分区表不变，当前从 app0 启动 | `*-app.bin` | `0x10000` | 仅更新应用，保留 NVS |
+| 新板首次烧录或有意重置 | `*-factory-ERASES-NVS.bin` | `0x0` | **清除 NVS，需重新配网** |
+
+**保留配置升级**时，请勿执行全片擦除。若使用其他分区表或已切换 OTA 分区，请先确认应用分区地址和启动槽。
 
 ```sh
 python -m pip install esptool==4.11.0
-python -m esptool --chip esp32c6 --port /dev/ttyACM0 write_flash 0x0 wol-esp32-c6-full.bin
+python -m esptool --chip esp32c6 --port /dev/ttyACM0 write_flash 0x10000 wol-esp32-c6-app.bin
 ```
 
-`*-app.bin` 是应用程序镜像，适用于分区表相同的已有安装。首次烧录用 `*-full.bin` 或 PlatformIO 上传。
+**首次烧录**时才使用下面的整包命令。整包（包括旧的 `*-full.bin`）会覆盖 `0x9000` 至 `0xDFFF` 的 NVS，清除 Wi-Fi、中继配置和旧版电脑列表。迁移前请先备份。
+
+```sh
+python -m pip install esptool==4.11.0
+python -m esptool --chip esp32c6 --port /dev/ttyACM0 write_flash 0x0 wol-esp32-c6-factory-ERASES-NVS.bin
+```
 
 ### 浏览器 USB 配网
 
@@ -182,7 +196,9 @@ docker run --rm -v "$wol_volume:/data" -v "$PWD/backup:/backup:ro" alpine:3.22 \
 docker compose up -d
 ```
 
-服务端常规升级先备份。使用预构建镜像时，依次运行 `docker compose pull` 和 `docker compose up -d`。从源码构建时，更新仓库后运行 `docker compose up -d --build`。服务器重启后 ESP32 会自动重新连接，浏览器需要再次登录。固件升级使用相同板型和分区表重新烧录，保留 NVS 分区即可保留 Wi-Fi 和中继配置。
+服务端常规升级先备份。使用预构建镜像时，依次运行 `docker compose pull` 和 `docker compose up -d`。从源码构建时，更新仓库后运行 `docker compose up -d --build`。服务器重启后 ESP32 会自动重新连接，浏览器需要再次登录。
+
+固件升级请按[预编译固件说明](#使用预编译固件)确认分区，使用 `*-app.bin` 保留配置。整包会清除配置。
 
 ## 5. 持续集成与发布
 

@@ -158,6 +158,9 @@ $("login-form").addEventListener("submit", async (event) => {
   try {
     await api("login", { method: "POST", body: { password: $("password").value } });
     $("password").value = "";
+    $("login-panel").hidden = true;
+    $("initial-status").textContent = "正在连接服务…";
+    $("initial-status").hidden = false;
     await refresh();
   } catch (error) {
     $("login-error").textContent = error instanceof APIError ? error.message : "联系服务器失败";

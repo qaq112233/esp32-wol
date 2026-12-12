@@ -45,7 +45,12 @@ def exchange(port_name, command):
         port.open()
         time.sleep(0.7)
         port.reset_input_buffer()
-        port.write(b"\n" + command + b"\n")
+        payload = b"\n" + command + b"\n"
+        chunk_size = 128
+        for offset in range(0, len(payload), chunk_size):
+            if offset:
+                time.sleep(0.025)
+            port.write(payload[offset:offset + chunk_size])
         port.flush()
         deadline = time.monotonic() + 8
         pending = bytearray()
