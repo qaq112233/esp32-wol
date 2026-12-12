@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -412,4 +413,35 @@ func TestProvisionPageUsesLocalSerial(t *testing.T) {
 	script := s.request(http.MethodGet, "/provision.js", nil, 0, nil, "")
 	testStatus(t, script, http.StatusOK)
 	testStatus(t, s.request(http.MethodPost, "/provision", nil, 0, nil, ""), http.StatusMethodNotAllowed)
+}
+
+func TestFlashPageUsesDirectDownloads(t *testing.T) {
+	service := newTestService(t)
+	page := service.request("GET", "/flash", nil, 0, nil, "")
+	testStatus(t, page, http.StatusOK)
+	policy := page.Header().Get("Content-Security-Policy")
+	if !strings.Contains(policy, "form-action 'none'") ||
+		!strings.Contains(policy, "connect-src https://api.github.com/repos/qaq112233/esp32-wol/releases") {
+		t.Fatalf("unexpected flash policy: %s", policy)
+	}
+	if !strings.Contains(page.Body.String(), `href="https://github.com/qaq112233/esp32-wol/releases"`) {
+		t.Fatal("missing fallback download link")
+	}
+	testStatus(t, service.request("POST", "/flash", nil, 0, nil, ""), http.StatusMethodNotAllowed)
+	testStatus(t, service.request("GET", "/flash.js", nil, 0, nil, ""), http.StatusOK)
+	script := service.request("GET", "/esptool.js", nil, 0, nil, "")
+	testStatus(t, script, http.StatusOK)
+	if script.Header().Get("Content-Encoding") != "gzip" ||
+		!strings.HasPrefix(script.Header().Get("Content-Type"), "text/javascript") {
+		t.Fatalf("unexpected esptool headers: %v", script.Header())
+	}
+	reader, err := gzip.NewReader(script.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	code, err := io.ReadAll(reader)
+	if err != nil || !bytes.Contains(code, []byte("ESPLoader")) {
+		t.Fatalf("invalid esptool bundle: %v", err)
+	}
 }

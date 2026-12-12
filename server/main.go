@@ -142,6 +142,15 @@ func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /{$}", static)
 	mux.Handle("GET /app.js", static)
+	mux.Handle("GET /flash.js", static)
+	mux.HandleFunc("GET /flash", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, files, "flash.html")
+	})
+	mux.HandleFunc("GET /esptool.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("Content-Encoding", "gzip")
+		http.ServeFileFS(w, r, files, "esptool.js.gz")
+	})
 	mux.Handle("GET /provision.js", static)
 	mux.HandleFunc("GET /provision", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, files, "provision.html")
@@ -164,9 +173,12 @@ func (s *server) routes() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		policy := "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'"
-		if r.URL.Path == "/provision" {
+		switch r.URL.Path {
+		case "/provision":
 			policy += "; form-action 'none'; connect-src 'none'"
-		} else {
+		case "/flash":
+			policy += "; form-action 'none'; connect-src https://api.github.com/repos/qaq112233/esp32-wol/releases"
+		default:
 			policy += "; form-action 'self'"
 		}
 		w.Header().Set("Content-Security-Policy", policy)

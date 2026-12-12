@@ -190,3 +190,26 @@ progress { width: 100%; margin-top: 0.5rem; accent-color: var(--accent); }
 .provision-status { min-height: 1.5em; margin-top: 0.75rem; color: var(--muted); }
 .provision-status[data-tone="error"] { color: var(--bad); }
 .provision-status[data-tone="success"] { color: var(--good); }
+
+.installer { max-width: 40rem; }
+.installer fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
+.installer .panel { padding: 1.25rem; margin-top: 1rem; }
+.installer .hint { margin-top: 0.5rem; overflow-wrap: anywhere; }
+.installer select {
+  width: 100%;
+  padding: 0.65rem;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  font: inherit;
+  color: inherit;
+}
+.flash-grid { display: grid; gap: 0 0.85rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+.flash-links, .installer .primary, .installer progress { margin-top: 1rem; }
+.flash-links a, .provision a { color: var(--accent); }
+.installer .hint[data-tone="error"] { color: var(--bad); }
+@media (max-width: 38rem) {
+  .top-inner { flex-wrap: wrap; padding-block: 0.5rem; }
+  .top-actions { gap: 0.2rem; }
+  .top-actions .button { padding-inline: 0.45rem; }
+}

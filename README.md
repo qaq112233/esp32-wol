@@ -105,6 +105,19 @@ curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/healthz
 | `esp32-s3` | ESP32-S3-DevKitC-1-N8 | 8 MB | `esp32s3` |
 | `esp32-c6` | ESP32-C6-DevKitM-1 | 4 MB | `esp32c6` |
 
+### 浏览器 USB 烧录
+
+已部署本版服务端时，可直接用桌面 Chrome 或 Edge 打开 HTTPS 首页，点击「固件烧录」（`/flash`）。无需安装 Python，也无需部署 GitHub Pages。
+
+1. 选择板型和版本。已有本项目固件、分区表相同且从 app0 启动时，选择「升级」保留配置。新板选择「首次安装」，**这会清除 Wi-Fi、中继配置和旧版电脑列表**。
+2. 点击「下载所选固件」，从 GitHub 保存 `.bin`。回到烧录页，选择刚下载的文件。浏览器会核对 GitHub Release 提供的 SHA-256 和镜像头。
+3. 用 USB 数据线连接板卡，关闭串口监视器，点击「连接 ESP32 并烧录」。核对检测到的芯片、Flash 容量和写入地址后确认。烧录过程中保持供电，不要关闭页面。
+4. 首次安装后点击「继续 USB 配网」。保留配置升级后可直接返回首页等待网关上线。
+
+浏览器只向 GitHub API 查询公开版本信息，下载链接直接指向 [GitHub Releases](https://github.com/qaq112233/esp32-wol/releases)。固件由浏览器从本地读取，不经过 Go 服务端。遇到 API 限流时，可在「全部版本」手动下载、核对校验清单后选择「本地自定义固件」。自定义镜像需要与对应板型的分区布局一致并带有应用 SHA-256，内置校验只能检查完整性，请自行确认文件来源。
+
+### 从源码编译
+
 C6 使用支持该芯片的 Arduino 3.3 工具链，并从 Espressif 组件仓库获取 WebSocket 客户端 1.5.0。PlatformIO 会按环境下载对应依赖。C6 使用 `min_spiffs` 分区布局，为应用留出更多空间。 [Espressif WebSocket 客户端](https://components.espressif.com/components/espressif/esp_websocket_client/versions/1.5.0)
 
 ```sh
@@ -205,6 +218,8 @@ docker compose up -d
 GitHub Actions 按改动路径运行。固件代码或 PlatformIO 配置变化时，构建 C3、S3 和 C6，推送 `firmware-v*` 标签后发布固件和校验值。服务端或镜像构建文件变化时，测试并编译 Linux amd64 和 arm64 的 Go 二进制。推送到 `main` 或推送 `server-v*` 标签时，工作流把对应的二进制打包成 GHCR 多架构镜像。可在 Actions 页面独立手动运行两条工作流。服务端镜像名为 `ghcr.io/qaq112233/esp32-wol`，`main` 的构建发布 `latest` 和提交 SHA 标签，服务端版本构建发布对应的 `server-v*` 标签。
 
 新增 ESP32 板型时，添加一个 PlatformIO 构建环境，再在 [固件工作流](.github/workflows/firmware.yml) 的矩阵中登记环境名、芯片参数和 Flash 容量。
+
+浏览器烧录使用乐鑫 [esptool-js](https://github.com/espressif/esptool-js)。Go 直接嵌入预压缩的 `server/templates/esptool.js.gz`，依赖许可随脚本一起分发。常规编译无需 Node.js。更新烧录库时，在 `scripts/flasher` 运行 `npm ci` 和 `npm run build`，将更新后的依赖锁文件和压缩包一并提交。新增板型还需同步更新烧录页的板型、芯片 ID 和 app0 分区容量。
 
 **从上游旧版迁移。** 新版网关和中继需要配套升级。旧版电脑列表在原板卡 NVS，可升级前记录旧网页的名称与 MAC。如果原板卡已经刷了新版但 NVS 仍在，运行 `python scripts/provision.py /dev/ttyACM0 --export-legacy` 导出旧列表。随后在新版网页重新添加。新版统一由服务端保存电脑，配置改由 USB 串口完成。请生成新的共享密码和设备令牌。
 

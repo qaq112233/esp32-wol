@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>固件烧录 · 远程唤醒</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/flash.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="/">
+        <span class="brand-icon" aria-hidden="true">⏻</span><span>远程唤醒</span>
+      </a>
+      <a class="button quiet nav-link" href="/provision">网关配网 →</a>
+    </div>
+  </header>
+  <main class="installer">
+    <h1>ESP32 固件烧录</h1>
+    <p class="hint">在电脑上用 Chrome 或 Edge 打开本页。准备好 USB 数据线，关闭串口监视器。</p>
+    <form id="installer">
+      <fieldset id="options" disabled>
+        <section class="panel">
+          <h2>1 · 选择固件</h2>
+          <div class="flash-grid">
+            <div>
+              <label for="board">板型</label>
+              <select id="board">
+                <option value="esp32-c3">ESP32-C3 · 4 MB</option>
+                <option value="esp32-s3">ESP32-S3 · 8 MB</option>
+                <option value="esp32-c6">ESP32-C6 · 4 MB</option>
+              </select>
+            </div>
+            <div>
+              <label for="mode">烧录方式</label>
+              <select id="mode">
+                <option value="app">升级 · 保留配置</option>
+                <option value="factory">首次安装 · 清除配置</option>
+              </select>
+            </div>
+          </div>
+          <p id="mode-note" class="hint"></p>
+          <label for="version">固件版本</label>
+          <select id="version">
+            <option value="" disabled selected>正在读取 GitHub 版本…</option>
+            <option value="local">本地自定义固件</option>
+          </select>
+          <div class="actions flash-links">
+            <a id="download" class="button nav-link" target="_blank" rel="noopener noreferrer" hidden>下载所选固件 ↗</a>
+            <a href="https://github.com/qaq112233/esp32-wol/releases" target="_blank" rel="noopener noreferrer">全部版本 ↗</a>
+          </div>
+          <p id="release-note" class="hint" role="status"></p>
+        </section>
+        <section class="panel">
+          <h2>2 · 从电脑写入网关</h2>
+          <p class="hint">选择刚下载的 .bin 文件。浏览器在本地校验文件并通过 USB 写入，固件不会上传到服务器。</p>
+          <label for="image">本地固件</label>
+          <input type="file" id="image" accept=".bin" required>
+          <p id="file-note" class="hint"></p>
+          <button type="submit" class="button primary" id="start" disabled>连接 ESP32 并烧录</button>
+        </section>
+      </fieldset>
+      <progress id="progress" max="100" value="0" aria-label="烧录进度" hidden></progress>
+      <p id="flash-status" class="provision-status" role="status"></p>
+      <a class="button primary nav-link" id="next" href="/provision" hidden>继续 USB 配网 →</a>
+      <noscript>浏览器烧录需要启用 JavaScript。</noscript>
+    </form>
+  </main>
+</body>
+</html>

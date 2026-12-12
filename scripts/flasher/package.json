@@ -1,0 +1,11 @@
+{
+  "name": "wol-flasher",
+  "private": true,
+  "scripts": {
+    "build": "node bundle.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "esptool-js": "0.7.1"
+  }
+}
