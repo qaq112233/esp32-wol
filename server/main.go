@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -27,14 +26,43 @@ import (
 var webFiles embed.FS
 
 type config struct {
-	origin       string
-	host         string
-	listen       string
-	dir          string
-	secure       bool
-	password     [32]byte
-	deviceToken  [32]byte
-	trustedProxy netip.Addr
+	origin           string
+	host             string
+	listen           string
+	dir              string
+	secure           bool
+	password         [32]byte
+	deviceToken      [32]byte
+	trustedProxy     netip.Addr
+	loginIPLimit     int
+	loginGlobalLimit int
+}
+
+// Device tokens are ASCII URL-safe, so they can be used verbatim in a Bearer header
+// and stored in the existing 65-byte ESP32 settings field.
+func validDeviceToken(token string) bool {
+	if len(token) < 16 || len(token) > 64 {
+		return false
+	}
+	for _, ch := range token {
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' ||
+			ch >= '0' && ch <= '9' || strings.ContainsRune("-_.~", ch)) {
+			return false
+		}
+	}
+	return true
+}
+
+func loginLimit(name string, fallback int) (int, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback, nil
+	}
+	limit, err := strconv.Atoi(value)
+	if err != nil || limit < 0 {
+		return 0, errors.New("set " + name + " to a non-negative integer (0 disables the limit)")
+	}
+	return limit, nil
 }
 
 func loadConfig() (config, error) {
@@ -61,11 +89,19 @@ func loadConfig() (config, error) {
 		return config{}, errors.New("invalid WOL_LISTEN address")
 	}
 	password, token := os.Getenv("WOL_PASSWORD"), os.Getenv("WOL_DEVICE_TOKEN")
-	if utf8.RuneCountInString(password) < 16 || len(password) > 256 || strings.TrimSpace(password) != password {
-		return config{}, errors.New("set WOL_PASSWORD to at least 16 characters and at most 256 bytes")
+	if !utf8.ValidString(password) || utf8.RuneCountInString(password) < 8 || len(password) > 256 || strings.TrimSpace(password) != password {
+		return config{}, errors.New("set WOL_PASSWORD to 8 or more characters and at most 256 bytes, without surrounding whitespace")
 	}
-	if _, err := hex.DecodeString(token); err != nil || len(token) != 64 || token == password {
-		return config{}, errors.New("set WOL_DEVICE_TOKEN to a separate random 64-character hex token")
+	if !validDeviceToken(token) || token == password {
+		return config{}, errors.New("set WOL_DEVICE_TOKEN to a separate 16-64 character token using A-Z, a-z, 0-9, -, _, . or ~")
+	}
+	ipLimit, err := loginLimit("WOL_LOGIN_IP_LIMIT", defaultLoginIPLimit)
+	if err != nil {
+		return config{}, err
+	}
+	globalLimit, err := loginLimit("WOL_LOGIN_GLOBAL_LIMIT", defaultLoginGlobalLimit)
+	if err != nil {
+		return config{}, err
 	}
 	var proxy netip.Addr
 	if value := os.Getenv("WOL_TRUSTED_PROXY"); value != "" {
@@ -82,7 +118,7 @@ func loadConfig() (config, error) {
 	return config{
 		origin: origin, host: u.Host, listen: listen, dir: dir, secure: u.Scheme == "https",
 		password: sha256.Sum256([]byte(password)), deviceToken: sha256.Sum256([]byte(token)),
-		trustedProxy: proxy,
+		trustedProxy: proxy, loginIPLimit: ipLimit, loginGlobalLimit: globalLimit,
 	}, nil
 }
 
@@ -98,7 +134,7 @@ type server struct {
 
 func newServer(c config, data *store) *server {
 	return &server{
-		config: c, store: data, auth: newAuth(),
+		config: c, store: data, auth: newAuth(c.loginIPLimit, c.loginGlobalLimit),
 		wakes: make(map[string]wakeActivity), probes: make(map[string]probeStatus),
 	}
 }

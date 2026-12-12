@@ -25,8 +25,7 @@ flowchart LR
 umask 077
 curl -fsSLo compose.yaml https://raw.githubusercontent.com/qaq112233/esp32-wol/main/deploy/compose.yaml
 chmod 600 compose.yaml
-openssl rand -hex 32
-openssl rand -hex 32
+openssl rand -hex 16 # 可选：生成设备令牌
 ```
 
 ```yaml
@@ -39,10 +38,15 @@ services:
       WOL_DATA_DIR: /data
       # 公网 HTTPS 地址，结尾不要加斜杠。
       WOL_PUBLIC_ORIGIN: 'https://wol.example.com'
-      # 分别执行 openssl rand -hex 32，填写两份不同的随机值。
+      # 网页密码：至少 8 个字符（最多 256 字节）。
       WOL_PASSWORD: ''
+      # 设备令牌：16 至 64 个 URL-safe 字符，建议 openssl rand -hex 16。
       WOL_DEVICE_TOKEN: ''
-      # 可选：中继实际看到的反代 TCP 对端 IP。
+      # 可选：每个来源 IP 每 5 分钟最多登录尝试次数；0 关闭。
+      WOL_LOGIN_IP_LIMIT: '30'
+      # 可选：全局每分钟最多登录尝试次数；0 关闭，避免共享额度被耗尽。
+      WOL_LOGIN_GLOBAL_LIMIT: '0'
+      # 可选：中继实际看到的反代 TCP 对端 IP；否则同一代理共享 IP 额度。
       WOL_TRUSTED_PROXY: ''
     ports:
       # 仅绑定宿主机回环地址；修改宿主机端口时只改前一个 8080。
@@ -66,9 +70,15 @@ services:
 | 字段 | 值 |
 | --- | --- |
 | `WOL_PUBLIC_ORIGIN` | 浏览器使用的完整来源，例如 `https://wol.example.com`，末尾省略斜杠 |
-| `WOL_PASSWORD` | 网页共享密码，建议使用第一份随机值，最少 16 个字符 |
-| `WOL_DEVICE_TOKEN` | ESP32 专用令牌，填写另一份 64 个十六进制字符的随机值 |
+| `WOL_PASSWORD` | 网页共享密码，至少 8 个字符，最多 256 字节，首尾不能有空白；不限制字符种类，建议使用强密码 |
+| `WOL_DEVICE_TOKEN` | ESP32 专用令牌，16 至 64 个字符，只允许英文字母、数字及 `-_.~`，必须不同于网页密码；建议使用随机生成的 32 字符或更长令牌 |
+| `WOL_LOGIN_IP_LIMIT` | 可选，每来源 IP 每 5 分钟最多登录尝试次数，默认 `30`，设为 `0` 禁用 |
+| `WOL_LOGIN_GLOBAL_LIMIT` | 可选，全局每分钟最多登录尝试次数，默认 `0`（禁用），可按需设为正整数 |
 | `WOL_TRUSTED_PROXY` | 可选。填写中继实际看到的单个反代 TCP 对端 IP，启用基于 `X-Real-IP` 的每来源限速 |
+
+两项登录限速可分别配置；省略或留空时使用默认值。全局限速默认关闭，避免其他来源耗尽全局额度使正常用户无法登录。若开启单 IP 限速，请正确配置可信反向代理，使服务端获得真实客户端 IP；否则同一代理（或同一 NAT）后的用户会共享额度，可按需放宽或将单 IP 限速设为 `0`。关闭限速并不能防止流量型 DoS，也会增加密码猜测风险。
+
+**旧固件兼容：** 现有 64 位十六进制设备令牌仍可使用，不必重新配网。若使用新的较短或非十六进制令牌，先升级支持新格式的中继及 ESP32 固件，再用相同令牌重新配网。Wi-Fi 密码规则不变。
 
 修改宿主机端口时，在 `ports` 的 `127.0.0.1:8080:8080` 中只修改前一个 `8080`，后一个仍为容器内端口，与 `WOL_LISTEN` 一致。反代上游也要同步修改。
 
@@ -161,7 +171,7 @@ python -m esptool --chip esp32c6 --port /dev/ttyACM0 write_flash 0x0 wol-esp32-c
 
 烧录后，用 USB 数据线连接板卡并关闭串口监视器。用桌面版 Chrome 或 Edge 打开中继的 HTTPS 首页，点击 **网关配网**（`/provision`）。填入 2.4 GHz Wi-Fi 名称、密码和服务端的 `WOL_DEVICE_TOKEN`，确认中继 WSS 地址后点击「选择串口并写入」。
 
-页面由 Go 中继提供，浏览器使用 Web Serial 直接把配置写给本机 USB 串口。Wi-Fi 密码和设备令牌留在浏览器与板卡之间。ESP32 确认写入 NVS 后会重启，可以返回首页查看网关是否上线。已有支持 USB 串口配网的固件也可以直接使用该页面。
+页面由 Go 中继提供，浏览器使用 Web Serial 直接把配置写给本机 USB 串口。Wi-Fi 密码和设备令牌留在浏览器与板卡之间。ESP32 确认写入 NVS 后会重启，可以返回首页查看网关是否上线。已有支持 USB 串口配网的固件也可以使用该页面；旧固件仍只接受 64 位十六进制设备令牌。
 
 ### 命令行配网
 
@@ -261,7 +271,7 @@ GitHub Actions 按改动路径运行。固件代码或 PlatformIO 配置变化�
 
 上游采用 Arduino ESP32、Go 与 Gorilla WebSocket。其主要问题是 WebSocket 通用转发缺少完整的认证门槛，设备与浏览器可使用同一类凭据，日志与 URL 会暴露部分凭据。电脑列表使用板卡 NVS 和数组下标，重连时网页依赖板卡重新提供列表，同时编辑时可能操作到已移动的下标。扫描和断线重试有阻塞式路径，WOL 广播地址按固定 /24 计算。
 
-本项目保留 ESP32 主动建立 WebSocket、Go 中继、Magic Packet 和 ARP 扫描，将浏览器操作改为同源 HTTP API。浏览器使用独立的 12 小时 HttpOnly、Secure、SameSite 会话。登录每来源每 5 分钟最多 8 次，全局每分钟最多 40 次。ESP32 在 WebSocket 握手阶段使用独立的 Bearer 令牌。固件用 Espressif WebSocket 客户端处理心跳与重连。支持同一时间连接一块板卡。
+本项目保留 ESP32 主动建立 WebSocket、Go 中继、Magic Packet 和 ARP 扫描，将浏览器操作改为同源 HTTP API。浏览器使用独立的 12 小时 HttpOnly、Secure、SameSite 会话。登录限速默认每来源每 5 分钟 30 次、全局限速关闭，两者均可配置或禁用。单 IP 计数表有固定容量，满时继续限制已记录来源，但不因表满直接拒绝新的来源。ESP32 在 WebSocket 握手阶段使用独立的 Bearer 令牌。固件用 Espressif WebSocket 客户端处理心跳与重连。支持同一时间连接一块板卡。
 
 电脑以固定 ID 保存，修改、删除和唤醒需携带当前配置版本。JSON 文件通过同目录临时文件与原子替换保存。每条唤醒指令有独立 ID 和 5 秒有效期。固件会检查有效期并对近期 ID 去重，中继限制同一目标的并发唤醒，超时或断线时显示未确认并结束请求。设备不会在重连后收到离线队列。固件扫描分批执行，Wi-Fi 会自动重连，Arduino 主循环启用了任务看门狗。
 

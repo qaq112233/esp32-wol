@@ -20,14 +20,14 @@ def config_line(url):
         raise ValueError("请输入有效的域名和端口")
     ssid = input("Wi-Fi 名称（SSID）: ")
     password = getpass.getpass("Wi-Fi 密码: ")
-    token = getpass.getpass("WOL_DEVICE_TOKEN: ").strip()
+    token = getpass.getpass("WOL_DEVICE_TOKEN: ")
     if not 1 <= len(ssid.encode()) <= 32 or "\0" in ssid:
         raise ValueError("SSID 需要 1 至 32 字节")
     length = len(password.encode())
     if "\0" in password or (length and not 8 <= length <= 63 and not re.fullmatch(r"[0-9A-Fa-f]{64}", password)):
         raise ValueError("Wi-Fi 密码需要 8 至 63 字节、64 位十六进制预共享密钥，或留空")
-    if not re.fullmatch(r"[0-9A-Fa-f]{64}", token):
-        raise ValueError("设备令牌应为 64 位十六进制字符串")
+    if not re.fullmatch(r"[A-Za-z0-9._~-]{16,64}", token):
+        raise ValueError("设备令牌应为 16 至 64 个字符，仅允许英文字母、数字和 -_.~")
     message = json.dumps(
         {"ssid": ssid, "password": password, "url": url, "token": token},
         ensure_ascii=False,

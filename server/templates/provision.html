@@ -30,8 +30,8 @@
           <label for="relay-url">中继 WSS 地址</label>
           <input id="relay-url" type="url" required maxlength="192" placeholder="wss://wol.example.com/ws" autocapitalize="none" spellcheck="false">
           <label for="device-token">设备令牌 <span class="hint">（服务端的 WOL_DEVICE_TOKEN）</span></label>
-          <input id="device-token" type="password" required maxlength="64" spellcheck="false">
-          <p class="hint">凭据仅通过 USB 写入你选择的板卡。</p>
+          <input id="device-token" type="password" required minlength="16" maxlength="64" spellcheck="false">
+          <p class="hint">16 至 64 个字符，仅允许英文字母、数字和 -_.~。使用旧固件时仍需 64 位十六进制令牌。凭据仅通过 USB 写入你选择的板卡。</p>
           <button type="submit" class="button primary">选择串口并写入</button>
         </fieldset>
       </form>

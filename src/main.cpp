@@ -61,6 +61,12 @@ bool asciiHex(const char* value, size_t size) {
   return strlen(value) == size && strspn(value, "0123456789abcdefABCDEF") == size;
 }
 
+bool validDeviceToken(const char* token) {
+  const size_t length = strlen(token);
+  return length >= 16 && length <= 64 &&
+         strspn(token, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~") == length;
+}
+
 bool validEndpoint(const char* url) {
   const size_t length = strlen(url);
   if (length <= 9 || strncmp(url, "wss://", 6) != 0 || strcmp(url + length - 3, "/ws") != 0) {
@@ -96,7 +102,7 @@ bool validSettings(const Settings& value) {
   const size_t length = strlen(value.password);
   return value.ssid[0] && (length == 0 || (length >= 8 && length <= 63) ||
                            asciiHex(value.password, 64)) &&
-         validEndpoint(value.url) && asciiHex(value.token, 64);
+         validEndpoint(value.url) && validDeviceToken(value.token);
 }
 
 bool loadSettings() {

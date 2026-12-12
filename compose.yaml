@@ -7,10 +7,15 @@ services:
       WOL_DATA_DIR: /data
       # 公网 HTTPS 地址，结尾不要加斜杠。
       WOL_PUBLIC_ORIGIN: 'https://wol.example.com'
-      # 分别执行 openssl rand -hex 32，填写两份不同的随机值。
+      # 网页密码：至少 8 个字符（最多 256 字节）。
       WOL_PASSWORD: ''
+      # 设备令牌：16 至 64 个 URL-safe 字符，建议 openssl rand -hex 16。
       WOL_DEVICE_TOKEN: ''
-      # 可选：中继实际看到的反代 TCP 对端 IP。
+      # 可选：每个来源 IP 每 5 分钟最多登录尝试次数；0 关闭。
+      WOL_LOGIN_IP_LIMIT: '30'
+      # 可选：全局每分钟最多登录尝试次数；0 关闭，避免共享额度被耗尽。
+      WOL_LOGIN_GLOBAL_LIMIT: '0'
+      # 可选：中继实际看到的反代 TCP 对端 IP；否则同一代理共享 IP 额度。
       WOL_TRUSTED_PROXY: ''
     ports:
       # 仅绑定宿主机回环地址；修改宿主机端口时只改前一个 8080。

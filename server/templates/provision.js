@@ -9,6 +9,7 @@ const tokenField = document.getElementById("device-token");
 const encoder = new TextEncoder();
 const relayPattern = /^wss:\/\/([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?\/ws$/;
 const hexKeyPattern = /^[0-9a-fA-F]{64}$/;
+const invalidTokenChar = /[^A-Za-z0-9._~-]/;
 
 function report(message, tone = "") {
   provisionStatus.textContent = message;
@@ -38,7 +39,7 @@ function configPayload() {
   const ssid = ssidField.value;
   const password = passwordField.value;
   const url = relayField.value.trim();
-  const token = tokenField.value.trim();
+  const token = tokenField.value;
   const ssidBytes = encoder.encode(ssid).length;
   const passwordBytes = encoder.encode(password).length;
   const endpoint = relayPattern.exec(url);
@@ -54,8 +55,8 @@ function configPayload() {
       (endpoint[2] && (Number(endpoint[2]) < 1 || Number(endpoint[2]) > 65535))) {
     throw new Error("中继地址格式为 wss://你的域名/ws。");
   }
-  if (!hexKeyPattern.test(token)) {
-    throw new Error("设备令牌应为 64 位十六进制字符。");
+  if (token.length < 16 || token.length > 64 || invalidTokenChar.test(token)) {
+    throw new Error("设备令牌应为 16 至 64 个字符，仅允许英文字母、数字和 -_.~。");
   }
 
   const message = encoder.encode("\n" + JSON.stringify({ ssid, password, url, token }) + "\n");

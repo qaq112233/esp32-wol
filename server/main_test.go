@@ -39,6 +39,7 @@ func newTestService(t *testing.T) *testService {
 	s := newServer(config{
 		origin: fixtureOrigin, host: "wol.example.test", dir: dir, secure: true,
 		password: sha256.Sum256([]byte(fixturePassword)), deviceToken: sha256.Sum256([]byte(token)),
+		loginIPLimit: defaultLoginIPLimit, loginGlobalLimit: defaultLoginGlobalLimit,
 	}, data)
 	return &testService{s, s.routes(), token}
 }
@@ -106,10 +107,14 @@ func TestBrowserAccessAndRateLimit(t *testing.T) {
 	testStatus(t, s.request("GET", "/api/state", cookie, 0, nil, ""), 200)
 	testStatus(t, s.request("POST", "/api/logout", cookie, 0, nil, fixtureOrigin), 204)
 	testStatus(t, s.request("GET", "/api/state", cookie, 0, nil, ""), 401)
-	for i := 0; i < 7; i++ {
+	for i := 0; i < defaultLoginIPLimit-1; i++ {
 		testStatus(t, s.request("POST", "/api/login", nil, 0, map[string]string{"password": "wrong"}, fixtureOrigin), 401)
 	}
-	testStatus(t, s.request("POST", "/api/login", nil, 0, map[string]string{"password": "wrong"}, fixtureOrigin), 429)
+	limited := s.request("POST", "/api/login", nil, 0, map[string]string{"password": "wrong"}, fixtureOrigin)
+	testStatus(t, limited, 429)
+	if limited.Header().Get("Retry-After") == "" {
+		t.Fatal("missing Retry-After")
+	}
 }
 
 type testView struct {

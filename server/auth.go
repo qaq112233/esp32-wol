@@ -6,14 +6,18 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"sync"
 	"time"
 )
 
 const (
-	sessionTTL  = 12 * time.Hour
-	maxSessions = 128
-	loginWindow = 5 * time.Minute
+	sessionTTL              = 12 * time.Hour
+	maxSessions             = 128
+	loginWindow             = 5 * time.Minute
+	defaultLoginIPLimit     = 30
+	defaultLoginGlobalLimit = 0
+	maxLoginIPs             = 8192
 )
 
 type loginAttempts struct {
@@ -22,49 +26,68 @@ type loginAttempts struct {
 }
 
 type auth struct {
-	mu         sync.Mutex
-	sessions   map[[32]byte]time.Time
-	attempts   map[netip.Addr]loginAttempts
-	limitUntil time.Time
-	total      int
-	sweepAt    time.Time
+	mu          sync.Mutex
+	sessions    map[[32]byte]time.Time
+	attempts    map[netip.Addr]loginAttempts
+	ipLimit     int
+	globalLimit int
+	limitUntil  time.Time
+	total       int
+	sweepAt     time.Time
 }
 
-func newAuth() *auth {
+func newAuth(ipLimit, globalLimit int) *auth {
 	return &auth{
-		sessions: make(map[[32]byte]time.Time),
-		attempts: make(map[netip.Addr]loginAttempts),
+		sessions:    make(map[[32]byte]time.Time),
+		attempts:    make(map[netip.Addr]loginAttempts),
+		ipLimit:     ipLimit,
+		globalLimit: globalLimit,
 	}
 }
 
-func (a *auth) allowLogin(ip netip.Addr, now time.Time) bool {
+// A zero duration admits the login; a positive duration is the remaining wait.
+// Disabling either limit also disables its counters.
+func (a *auth) loginRetryAfter(ip netip.Addr, now time.Time) time.Duration {
+	if a.ipLimit == 0 && a.globalLimit == 0 {
+		return 0
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !now.Before(a.sweepAt) {
-		for addr, entry := range a.attempts {
-			if !now.Before(entry.until) {
-				delete(a.attempts, addr)
-			}
+	if a.globalLimit > 0 {
+		if !now.Before(a.limitUntil) {
+			a.limitUntil, a.total = now.Add(time.Minute), 0
 		}
-		a.sweepAt = now.Add(time.Minute)
+		if a.total >= a.globalLimit {
+			return a.limitUntil.Sub(now)
+		}
 	}
-	if !now.Before(a.limitUntil) {
-		a.limitUntil, a.total = now.Add(time.Minute), 0
+	if a.ipLimit > 0 {
+		if !now.Before(a.sweepAt) {
+			for addr, entry := range a.attempts {
+				if !now.Before(entry.until) {
+					delete(a.attempts, addr)
+				}
+			}
+			a.sweepAt = now.Add(time.Minute)
+		}
+		entry, tracked := a.attempts[ip]
+		if !now.Before(entry.until) {
+			entry = loginAttempts{until: now.Add(loginWindow)}
+		}
+		if entry.count >= a.ipLimit {
+			return entry.until.Sub(now)
+		}
+		// Bound memory even with the global limit disabled. When full, keep
+		// tracking existing IPs but do not deny unrelated, untracked clients.
+		if tracked || len(a.attempts) < maxLoginIPs {
+			entry.count++
+			a.attempts[ip] = entry
+		}
 	}
-	if a.total >= 40 {
-		return false
+	if a.globalLimit > 0 {
+		a.total++
 	}
-	entry := a.attempts[ip]
-	if !now.Before(entry.until) {
-		entry = loginAttempts{until: now.Add(loginWindow)}
-	}
-	if entry.count >= 8 {
-		return false
-	}
-	entry.count++
-	a.total++
-	a.attempts[ip] = entry
-	return true
+	return 0
 }
 
 func (s *server) clientIP(r *http.Request) netip.Addr {
@@ -131,8 +154,9 @@ func (s *server) authenticated(r *http.Request) bool {
 }
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
-	if !s.auth.allowLogin(s.clientIP(r), time.Now()) {
-		w.Header().Set("Retry-After", "300")
+	if retry := s.auth.loginRetryAfter(s.clientIP(r), time.Now()); retry > 0 {
+		seconds := int((retry + time.Second - 1) / time.Second)
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
 		fail(w, http.StatusTooManyRequests, "登录尝试过多，请稍后再试")
 		return
 	}
